@@ -1,0 +1,520 @@
+/* =====================================================
+   ATTENDANCE HISTORY PAGE
+===================================================== */
+
+.history-page {
+  width: min(1200px, 92%);
+  margin: 32px auto 60px;
+}
+
+.history-header {
+  margin-bottom: 20px;
+}
+
+/* =====================================================
+   TAB BAR
+===================================================== */
+.history-tab-bar {
+  display: flex;
+  gap: 4px;
+  background: var(--color-bg, #f1f5f9);
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 28px;
+  width: fit-content;
+}
+
+.history-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 18px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #64748b;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  white-space: nowrap;
+}
+
+.history-tab-btn:hover {
+  color: #0f172a;
+}
+
+.history-tab-btn.active {
+  background: #ffffff;
+  color: #4f46e5;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+}
+
+[data-theme="dark"] .history-tab-bar {
+  background: var(--color-bg);
+  border-color: var(--color-border);
+}
+
+[data-theme="dark"] .history-tab-btn {
+  color: var(--color-text-muted);
+}
+
+[data-theme="dark"] .history-tab-btn:hover {
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .history-tab-btn.active {
+  background: var(--color-surface);
+  color: #818cf8;
+  box-shadow: 0 1px 6px rgba(0,0,0,0.3);
+}
+
+/* =====================================================
+   METRIC CHIPS
+===================================================== */
+.history-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 28px;
+}
+
+.history-metric {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+.metric-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.total-icon { background: #eef2ff; color: #4f46e5; }
+.present-icon { background: #ecfdf5; color: #10b981; }
+.absent-icon { background: #fef2f2; color: #ef4444; }
+.cancelled-icon { background: #f1f5f9; color: #64748b; }
+
+.metric-info span {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #64748b;
+  display: block;
+}
+
+.metric-info strong {
+  font-size: 22px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+/* =====================================================
+   SEARCH & FILTER CONTROLS
+===================================================== */
+.history-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+
+.search-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  max-width: 360px;
+}
+
+.search-icon {
+  position: absolute;
+  left: 14px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.search-input-wrapper input {
+  width: 100%;
+  padding: 10px 14px 10px 40px;
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #0f172a;
+  transition: all 0.2s ease;
+}
+
+.search-input-wrapper input:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
+}
+
+.history-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.filter-btn {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+  color: #64748b;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.filter-btn:hover {
+  color: #0f172a;
+}
+
+.filter-btn.active {
+  background: #ffffff;
+  color: #4f46e5;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+/* =====================================================
+   LOADING & EMPTY STATE
+===================================================== */
+.history-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  gap: 14px;
+  color: #64748b;
+}
+
+.empty-history-card {
+  background: #ffffff;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 18px;
+  padding: 48px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.empty-icon-box {
+  font-size: 36px;
+}
+
+.empty-history-card h3 {
+  font-size: 17px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.empty-history-card p {
+  font-size: 14px;
+  color: #64748b;
+}
+
+/* =====================================================
+   HISTORY LIST GRID
+===================================================== */
+.history-list-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.history-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  transition: all 0.2s ease;
+}
+
+.history-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+}
+
+.history-card.present {
+  border-left: 4px solid #10b981;
+}
+
+.history-card.absent {
+  border-left: 4px solid #ef4444;
+}
+
+.history-card.cancelled {
+  border-left: 4px solid #94a3b8;
+  background: #f8fafc;
+}
+
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.subject-name-col {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.subject-icon {
+  color: #4f46e5;
+  flex-shrink: 0;
+}
+
+.subject-name-col h4 {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+
+.status-pill.present {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.status-pill.absent {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.status-pill.cancelled {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+}
+
+.history-card-details {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.detail-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* =====================================================
+   RESPONSIVE DESIGN (TABLET & MOBILE)
+===================================================== */
+@media (max-width: 900px) {
+  .history-metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .history-list-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .history-controls-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-input-wrapper {
+    max-width: 100%;
+  }
+
+  .history-filter-pills {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .filter-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  .history-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .history-card-details {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+
+/* =====================================================
+   DARK MODE OVERRIDES
+===================================================== */
+
+/* Metric Chips */
+[data-theme="dark"] .history-metric {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .metric-info span {
+  color: var(--color-text-muted);
+}
+
+[data-theme="dark"] .metric-info strong {
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .total-icon {
+  background: rgba(99, 102, 241, 0.15);
+  color: #818cf8;
+}
+
+[data-theme="dark"] .present-icon {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .absent-icon {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .cancelled-icon {
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+}
+
+/* Search Input */
+[data-theme="dark"] .search-input-wrapper input {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .search-input-wrapper input::placeholder {
+  color: var(--color-text-muted);
+}
+
+[data-theme="dark"] .search-input-wrapper input:focus {
+  border-color: #818cf8;
+  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15);
+}
+
+[data-theme="dark"] .search-icon {
+  color: var(--color-text-muted);
+}
+
+/* Filter Pills */
+[data-theme="dark"] .history-filter-pills {
+  background: var(--color-bg);
+}
+
+[data-theme="dark"] .filter-btn {
+  color: var(--color-text-muted);
+}
+
+[data-theme="dark"] .filter-btn:hover {
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .filter-btn.active {
+  background: var(--color-surface);
+  color: #818cf8;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+}
+
+/* Empty State */
+[data-theme="dark"] .empty-history-card {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+
+[data-theme="dark"] .empty-history-card h3 {
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .empty-history-card p {
+  color: var(--color-text-muted);
+}
+
+/* History Cards */
+[data-theme="dark"] .history-card {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .history-card:hover {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="dark"] .history-card.cancelled {
+  background: var(--color-bg);
+}
+
+[data-theme="dark"] .subject-name-col h4 {
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .subject-icon {
+  color: #818cf8;
+}
+
+[data-theme="dark"] .history-card-details {
+  color: var(--color-text-muted);
+}
+
+/* Status Pills in dark mode */
+[data-theme="dark"] .status-pill.present {
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+[data-theme="dark"] .status-pill.absent {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+[data-theme="dark"] .status-pill.cancelled {
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+}

@@ -6,9 +6,14 @@ import {
   deleteDoc,
   doc,
   updateDoc,
+  setDoc,
+  getDoc,
+  deleteField,
+  writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
+import { syncAutoAttendance } from "../firebase/attendanceSync";
 import {
   BookOpen,
   Plus,
@@ -39,6 +44,7 @@ function Subjects() {
   const { user } = useAuth();
 
   const [subjectName, setSubjectName] = useState("");
+  const [semesterStartDate, setSemesterStartDate] = useState("");
   const [weeklySlots, setWeeklySlots] = useState([
     { day: "Monday", startTime: "", endTime: "" },
   ]);
@@ -121,6 +127,104 @@ function Subjects() {
     setWeeklySlots(weeklySlots.filter((_, i) => i !== index));
   };
 
+  // Helper to format Date object into local YYYY-MM-DD string without timezone skew
+  const formatLocalDate = (date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  // =============================
+  // BACKFILL PAST ATTENDANCE
+  // Adjusts past attendance when semester start date is set or edited:
+  // 1. Removes past attendance for this subject before the new startDate (if moved later or cleared).
+  // 2. Fills in missing past classes from startDate to yesterday as "present".
+  // =============================
+  const backfillPastAttendance = async (subjectId, slots, startDate, oldStartDate) => {
+    const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // 1. If start date was moved later, or removed, clean up older attendance records for this subject
+    if (oldStartDate && (!startDate || startDate > oldStartDate)) {
+      try {
+        const attendanceSnapshot = await getDocs(
+          collection(db, "users", user.uid, "attendance")
+        );
+
+        for (const attendanceDoc of attendanceSnapshot.docs) {
+          const docDate = attendanceDoc.id; // YYYY-MM-DD
+          // If the date is earlier than the new startDate (or earlier than today if startDate was cleared)
+          const shouldPurge = startDate ? docDate < startDate : docDate < formatLocalDate(today);
+
+          if (shouldPurge && docDate >= oldStartDate) {
+            const data = attendanceDoc.data();
+            const updates = {};
+            let hasSubjectKeys = false;
+
+            Object.keys(data).forEach((key) => {
+              if (key.startsWith(`${subjectId}_`)) {
+                updates[key] = deleteField();
+                hasSubjectKeys = true;
+              }
+            });
+
+            if (hasSubjectKeys) {
+              await updateDoc(attendanceDoc.ref, updates);
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Error purging old attendance:", err);
+      }
+    }
+
+    if (!startDate) return;
+
+    // Parse startDate in local time (avoid timezone shift from UTC)
+    const [startYear, startMonth, startDay] = startDate.split("-").map(Number);
+    const start = new Date(startYear, startMonth - 1, startDay);
+
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    if (start > yesterday) return; // No past dates to backfill
+
+    const current = new Date(start);
+
+    while (current <= yesterday) {
+      const dayName = DAY_NAMES[current.getDay()];
+      const dateStr = formatLocalDate(current);
+
+      // Find slots that match this day of the week
+      const matchingSlots = (slots || []).filter((s) => s.day === dayName);
+
+      if (matchingSlots.length > 0) {
+        const attendanceRef = doc(db, "users", user.uid, "attendance", dateStr);
+
+        // Only write keys that don't already exist
+        const existingDoc = await getDoc(attendanceRef);
+        const existingData = existingDoc.exists() ? existingDoc.data() : {};
+
+        const newEntries = {};
+        matchingSlots.forEach((slot) => {
+          const classKey = `${subjectId}_${slot.day}_${slot.startTime}_${slot.endTime}`;
+          if (!existingData[classKey]) {
+            newEntries[classKey] = "present";
+          }
+        });
+
+        if (Object.keys(newEntries).length > 0) {
+          await setDoc(attendanceRef, newEntries, { merge: true });
+        }
+      }
+
+      current.setDate(current.getDate() + 1);
+    }
+  };
+
   const handleAddSubject = async (e) => {
     e.preventDefault();
     if (!subjectName.trim()) {
@@ -173,14 +277,22 @@ function Subjects() {
 
     try {
       setSubmitting(true);
-      await addDoc(collection(db, "users", user.uid, "subjects"), {
+      const docRef = await addDoc(collection(db, "users", user.uid, "subjects"), {
         name: subjectName.trim(),
         weeklySlots,
+        semesterStartDate: semesterStartDate || null,
         createdAt: new Date().toISOString(),
       });
 
+      // Auto-backfill past attendance from semester start date
+      if (semesterStartDate) {
+        await backfillPastAttendance(docRef.id, weeklySlots, semesterStartDate);
+      }
+      await syncAutoAttendance(user.uid);
+
       showToast("success", `Subject "${subjectName.trim()}" added successfully!`);
       setSubjectName("");
+      setSemesterStartDate("");
       setWeeklySlots([{ day: "Monday", startTime: "", endTime: "" }]);
       await fetchSubjects();
     } catch (error) {
@@ -285,7 +397,17 @@ function Subjects() {
       await updateDoc(doc(db, "users", user.uid, "subjects", editSubject.id), {
         name: editSubject.name.trim(),
         weeklySlots: editSubject.weeklySlots,
+        semesterStartDate: editSubject.semesterStartDate || null,
       });
+
+      // Adjust past attendance if semester start date was added, changed, or removed
+      await backfillPastAttendance(
+        editSubject.id,
+        editSubject.weeklySlots,
+        editSubject.semesterStartDate || null,
+        editSubject.oldSemesterStartDate || null
+      );
+      await syncAutoAttendance(user.uid);
 
       showToast("success", "Subject updated successfully!");
       setEditingSubjectId(null);
@@ -370,6 +492,25 @@ function Subjects() {
                 value={subjectName}
                 onChange={(e) => setSubjectName(e.target.value)}
                 required
+              />
+            </div>
+          </div>
+
+          <div className="form-group main-name-group">
+            <label htmlFor="new-semester-start">
+              Semester Start Date
+              <span className="slots-hint" style={{ marginLeft: "8px" }}>
+                (Optional) Classes from this date onward will be auto-populated as Present
+              </span>
+            </label>
+            <div className="input-with-icon">
+              <Calendar size={18} className="field-icon" />
+              <input
+                id="new-semester-start"
+                type="date"
+                value={semesterStartDate}
+                onChange={(e) => setSemesterStartDate(e.target.value)}
+                max={new Date().toISOString().split("T")[0]}
               />
             </div>
           </div>
@@ -556,6 +697,24 @@ function Subjects() {
                       />
                     </div>
 
+                    <div className="edit-header">
+                      <label>
+                        Semester Start Date
+                        <span className="slots-hint" style={{ marginLeft: "8px", fontSize: "12px" }}>
+                          (Optional) Auto-populate past classes as Present
+                        </span>
+                      </label>
+                      <input
+                        type="date"
+                        className="edit-subject-input"
+                        value={editSubject.semesterStartDate || ""}
+                        onChange={(e) =>
+                          setEditSubject({ ...editSubject, semesterStartDate: e.target.value || null })
+                        }
+                        max={new Date().toISOString().split("T")[0]}
+                      />
+                    </div>
+
                     <div className="edit-slots-list">
                       <label className="edit-section-label">Weekly Schedule</label>
                       {editSubject.weeklySlots.map((slot, index) => (
@@ -649,6 +808,8 @@ function Subjects() {
                             setEditingSubjectId(subject.id);
                             setEditSubject({
                               ...subject,
+                              semesterStartDate: subject.semesterStartDate || "",
+                              oldSemesterStartDate: subject.semesterStartDate || "",
                               weeklySlots: subject.weeklySlots
                                 ? subject.weeklySlots.map((s) => ({ ...s }))
                                 : [],
@@ -686,6 +847,13 @@ function Subjects() {
                         <p className="no-slots-note">No weekly slots configured.</p>
                       )}
                     </div>
+
+                    {subject.semesterStartDate && (
+                      <div className="semester-start-display">
+                        <Calendar size={13} />
+                        <span>Semester starts: <strong>{new Date(subject.semesterStartDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</strong></span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

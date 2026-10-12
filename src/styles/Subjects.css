@@ -771,3 +771,25 @@
   border-color: #374151;
   color: #818cf8;
 }
+
+/* =====================================================
+   SEMESTER START DATE DISPLAY IN CARD VIEW
+===================================================== */
+.semester-start-display {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #0369a1;
+}
+
+[data-theme="dark"] .semester-start-display {
+  background: rgba(14, 165, 233, 0.1);
+  border-color: rgba(14, 165, 233, 0.3);
+  color: #38bdf8;
+}

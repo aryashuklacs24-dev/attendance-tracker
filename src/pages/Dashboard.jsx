@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { collection, getDocs, doc, getDoc } from "firebase/firestore";
+import {
+    collection,
+    getDocs,
+    doc,
+    getDoc,
+    setDoc
+} from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
 import { db } from "../firebase/config";
 import {
@@ -51,13 +57,30 @@ function Dashboard() {
         try {
             setLoading(true);
 
+            // Helper: returns duration in hours (= lecture units)
+            // 1-hr class = 1 lecture, 2-hr class = 2 lectures, etc.
+            const getClassDuration = (startTime, endTime) => {
+                if (!startTime || !endTime) return 1;
+                const [sh, sm] = startTime.split(":").map(Number);
+                const [eh, em] = endTime.split(":").map(Number);
+                const duration = (eh * 60 + em - (sh * 60 + sm)) / 60;
+                return duration > 0 ? duration : 1;
+            };
+
+            // =========================
             // 1. GET SUBJECTS
+            // =========================
+
             const subjectsSnapshot = await getDocs(
                 collection(db, "users", user.uid, "subjects")
             );
+
             setTotalSubjects(subjectsSnapshot.size);
 
+            // =========================
             // 2. TODAY'S DAY
+            // =========================
+
             const days = [
                 "Sunday",
                 "Monday",
@@ -67,12 +90,19 @@ function Dashboard() {
                 "Friday",
                 "Saturday",
             ];
-            const today = days[new Date().getDay()];
 
+            const today = days[new Date().getDay()];
+            const todayDate = getTodayDate();
+
+            // =========================
             // 3. PREPARE SUBJECT STATS
+            // =========================
+
             const subjectStats = {};
+
             subjectsSnapshot.forEach((subjectDoc) => {
                 const subject = subjectDoc.data();
+
                 subjectStats[subjectDoc.id] = {
                     name: subject.name,
                     present: 0,
@@ -80,22 +110,34 @@ function Dashboard() {
                 };
             });
 
-            // 4. COUNT NORMAL CLASSES TODAY
+            // =========================
+            // 4. PREPARE TODAY'S
+            //    NORMAL CLASSES
+            // =========================
+
             let normalClassesToday = 0;
+
             const todayClassList = [];
 
             subjectsSnapshot.forEach((subjectDoc) => {
                 const subject = subjectDoc.data();
+
                 if (subject.weeklySlots) {
                     subject.weeklySlots.forEach((slot) => {
+
                         if (slot.day === today) {
+
                             normalClassesToday++;
+
                             todayClassList.push({
                                 subjectId: subjectDoc.id,
                                 subjectName: subject.name,
                                 startTime: slot.startTime,
                                 endTime: slot.endTime,
-                                classKey: `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`,
+
+                                classKey:
+                                    `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`,
+
                                 isExtraClass: false,
                             });
                         }
@@ -103,157 +145,403 @@ function Dashboard() {
                 }
             });
 
+            // =========================
             // 5. GET EXTRA CLASSES TODAY
+            // =========================
+
             const extraClassesSnapshot = await getDocs(
-                collection(db, "users", user.uid, "extraClasses")
+                collection(
+                    db,
+                    "users",
+                    user.uid,
+                    "extraClasses"
+                )
             );
 
             let extraClassesToday = 0;
+
+            // Build a lookup of extra class durations for lecture-weighted counting
+            const extraClassDurations = {};
+
             extraClassesSnapshot.forEach((extraDoc) => {
+
                 const extraClass = extraDoc.data();
-                if (extraClass.date === getTodayDate()) {
+                const classKey = `extra_${extraClass.subjectId}_${extraDoc.id}`;
+
+                // Store duration for all extra classes (not just today)
+                extraClassDurations[classKey] = getClassDuration(
+                    extraClass.startTime,
+                    extraClass.endTime
+                );
+
+                if (extraClass.date === todayDate) {
+
                     extraClassesToday++;
+
                     todayClassList.push({
                         subjectId: extraClass.subjectId,
                         subjectName: extraClass.subjectName,
                         startTime: extraClass.startTime,
                         endTime: extraClass.endTime,
-                        classKey: `extra_${extraClass.subjectId}_${extraDoc.id}`,
+
+                        classKey:
+                            `extra_${extraClass.subjectId}_${extraDoc.id}`,
+
                         isExtraClass: true,
                     });
                 }
             });
 
-            setTodayClasses(normalClassesToday + extraClassesToday);
+            // =========================
+            // 6. TODAY'S CLASS COUNT
+            // =========================
 
-            // 6. GET TODAY'S ATTENDANCE STATUS
-            const todayAttendanceDoc = await getDoc(
-                doc(db, "users", user.uid, "attendance", getTodayDate())
+            setTodayClasses(
+                normalClassesToday + extraClassesToday
             );
 
-            const todayAttendanceData = todayAttendanceDoc.exists()
-                ? todayAttendanceDoc.data()
-                : {};
+            // =========================
+            // 7. GET TODAY'S ATTENDANCE
+            // =========================
 
-            const mappedTodayClasses = todayClassList.map((item) => ({
-                ...item,
-                status: todayAttendanceData[item.classKey] || "not-marked",
-            }));
+            const todayAttendanceRef = doc(
+                db,
+                "users",
+                user.uid,
+                "attendance",
+                todayDate
+            );
+
+            const todayAttendanceDoc = await getDoc(
+                todayAttendanceRef
+            );
+
+            const todayAttendanceData =
+                todayAttendanceDoc.exists()
+                    ? todayAttendanceDoc.data()
+                    : {};
+
+            // =========================
+            // 8. AUTO-MARK NEW CLASSES
+            //    AS PRESENT
+            // =========================
+
+            const updatedTodayAttendance = {
+                ...todayAttendanceData
+            };
+
+            const newPresentRecords = {};
+
+            todayClassList.forEach((item) => {
+
+                // Only create Present if there is
+                // NO existing attendance status.
+                //
+                // Existing Absent/Cancelled/Present
+                // will NOT be changed.
+
+                if (!updatedTodayAttendance[item.classKey]) {
+
+                    updatedTodayAttendance[item.classKey] =
+                        "present";
+
+                    newPresentRecords[item.classKey] =
+                        "present";
+                }
+            });
+
+            // =========================
+            // 9. SAVE AUTO-PRESENT
+            //    TO FIRESTORE
+            // =========================
+
+            if (
+                Object.keys(newPresentRecords).length > 0
+            ) {
+
+                await setDoc(
+                    todayAttendanceRef,
+                    newPresentRecords,
+                    {
+                        merge: true,
+                    }
+                );
+            }
+
+            // =========================
+            // 10. BUILD TODAY'S
+            //     CLASS DISPLAY
+            // =========================
+
+            const mappedTodayClasses =
+                todayClassList.map((item) => ({
+                    ...item,
+
+                    status:
+                        updatedTodayAttendance[
+                        item.classKey
+                        ] || "present",
+                }));
 
             // Sort by start time
-            mappedTodayClasses.sort((a, b) => a.startTime.localeCompare(b.startTime));
-            setTodayClassDetails(mappedTodayClasses);
-            // 7. GET OVERALL ATTENDANCE RECORDS
-            const attendanceSnapshot = await getDocs(
-                collection(db, "users", user.uid, "attendance")
+            mappedTodayClasses.sort((a, b) =>
+                a.startTime.localeCompare(
+                    b.startTime
+                )
             );
 
-            // Create a set of all VALID class keys
+            setTodayClassDetails(
+                mappedTodayClasses
+            );
+
+            // =========================
+            // 11. GET ALL ATTENDANCE
+            // =========================
+
+            const attendanceSnapshot = await getDocs(
+                collection(
+                    db,
+                    "users",
+                    user.uid,
+                    "attendance"
+                )
+            );
+
+            // =========================
+            // 12. CREATE VALID CLASS KEYS
+            // =========================
+
             const validClassKeys = new Set();
 
             // Normal weekly classes
             subjectsSnapshot.forEach((subjectDoc) => {
-                const subject = subjectDoc.data();
+
+                const subject =
+                    subjectDoc.data();
 
                 if (subject.weeklySlots) {
-                    subject.weeklySlots.forEach((slot) => {
-                        const classKey = `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
 
-                        validClassKeys.add(classKey);
-                    });
+                    subject.weeklySlots.forEach(
+                        (slot) => {
+
+                            const classKey =
+                                `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
+
+                            validClassKeys.add(
+                                classKey
+                            );
+                        }
+                    );
                 }
             });
 
             // Extra classes
-            extraClassesSnapshot.forEach((extraDoc) => {
-                const extraClass = extraDoc.data();
+            extraClassesSnapshot.forEach(
+                (extraDoc) => {
 
-                if (extraClass.subjectId) {
-                    const classKey = `extra_${extraClass.subjectId}_${extraDoc.id}`;
+                    const extraClass =
+                        extraDoc.data();
 
-                    validClassKeys.add(classKey);
+                    if (extraClass.subjectId) {
+
+                        const classKey =
+                            `extra_${extraClass.subjectId}_${extraDoc.id}`;
+
+                        validClassKeys.add(
+                            classKey
+                        );
+                    }
                 }
-            });
+            );
+
+            // =========================
+            // 13. COUNT ATTENDANCE
+            // =========================
 
             let present = 0;
             let absent = 0;
 
-            attendanceSnapshot.forEach((attendanceDoc) => {
-                const attendanceData = attendanceDoc.data();
+            attendanceSnapshot.forEach(
+                (attendanceDoc) => {
 
-                Object.entries(attendanceData).forEach(([classKey, status]) => {
+                    const attendanceData =
+                        attendanceDoc.data();
 
-                    // Ignore old/invalid attendance fields
-                    if (!validClassKeys.has(classKey)) {
-                        return;
-                    }
+                    Object.entries(
+                        attendanceData
+                    ).forEach(
+                        ([classKey, status]) => {
 
-                    // Cancelled classes are not included in attendance
-                    if (status === "cancelled") {
-                        return;
-                    }
-
-                    // Overall attendance
-                    if (status === "present") {
-                        present++;
-                    }
-
-                    if (status === "absent") {
-                        absent++;
-                    }
-
-                    // Subject-wise tally
-                    Object.keys(subjectStats).forEach((subjectId) => {
-
-                        const isNormal = classKey.startsWith(`${subjectId}_`);
-
-                        const isExtra = classKey.startsWith(
-                            `extra_${subjectId}_`
-                        );
-
-                        if (isNormal || isExtra) {
-
-                            if (status === "present") {
-                                subjectStats[subjectId].present++;
+                            // Ignore invalid/old records
+                            if (
+                                !validClassKeys.has(
+                                    classKey
+                                )
+                            ) {
+                                return;
                             }
 
-                            if (status === "absent") {
-                                subjectStats[subjectId].absent++;
+                            // Cancelled classes don't
+                            // count toward attendance
+                            if (
+                                status ===
+                                "cancelled"
+                            ) {
+                                return;
                             }
 
+                            // ==============================
+                            // DURATION-WEIGHTED COUNTING
+                            // 1hr class = 1 lecture unit
+                            // 2hr class = 2 lecture units
+                            // ==============================
+                            let duration = 1;
+
+                            if (classKey.startsWith("extra_")) {
+                                // Extra class: use precomputed duration map
+                                duration = extraClassDurations[classKey] || 1;
+                            } else {
+                                // Normal class key: subjectId_day_startTime_endTime
+                                const parts = classKey.split("_");
+                                if (parts.length >= 4) {
+                                    const startTime = parts[parts.length - 2];
+                                    const endTime = parts[parts.length - 1];
+                                    duration = getClassDuration(startTime, endTime);
+                                }
+                            }
+
+                            // Overall attendance (duration-weighted)
+                            if (
+                                status ===
+                                "present"
+                            ) {
+                                present += duration;
+                            }
+
+                            if (
+                                status ===
+                                "absent"
+                            ) {
+                                absent += duration;
+                            }
+
+                            // =========================
+                            // SUBJECT-WISE ATTENDANCE
+                            // =========================
+
+                            Object.keys(
+                                subjectStats
+                            ).forEach(
+                                (subjectId) => {
+
+                                    const isNormal =
+                                        classKey.startsWith(
+                                            `${subjectId}_`
+                                        );
+
+                                    const isExtra =
+                                        classKey.startsWith(
+                                            `extra_${subjectId}_`
+                                        );
+
+                                    if (
+                                        isNormal ||
+                                        isExtra
+                                    ) {
+
+                                        if (
+                                            status ===
+                                            "present"
+                                        ) {
+                                            subjectStats[
+                                                subjectId
+                                            ].present += duration;
+                                        }
+
+                                        if (
+                                            status ===
+                                            "absent"
+                                        ) {
+                                            subjectStats[
+                                                subjectId
+                                            ].absent += duration;
+                                        }
+                                    }
+                                }
+                            );
                         }
-                    });
-                });
-            });
+                    );
+                }
+            );
+
+
+            // =========================
+            // 14. SET OVERALL STATS
+            // =========================
 
             setTotalPresent(present);
             setTotalAbsent(absent);
 
-            const total = present + absent;
+            const total =
+                present + absent;
 
             const percentage =
                 total === 0
                     ? "0.00"
-                    : ((present / total) * 100).toFixed(2);
+                    : (
+                        (present / total) *
+                        100
+                    ).toFixed(2);
 
-            setOverallPercentage(percentage);
-            // 8. SUBJECT-WISE BREAKDOWN
-            const subjectAttendanceData = Object.values(subjectStats).map((subj) => {
-                const subTotal = subj.present + subj.absent;
-                const subPercentage = subTotal === 0 ? "0.00" : ((subj.present / subTotal) * 100).toFixed(2);
-                return {
-                    name: subj.name,
-                    present: subj.present,
-                    absent: subj.absent,
-                    total: subTotal,
-                    percentage: subPercentage,
-                };
-            });
+            setOverallPercentage(
+                percentage
+            );
 
-            setSubjectAttendance(subjectAttendanceData);
+            // =========================
+            // 15. SUBJECT-WISE BREAKDOWN
+            // =========================
+
+            const subjectAttendanceData =
+                Object.values(
+                    subjectStats
+                ).map((subj) => {
+
+                    const subTotal =
+                        subj.present +
+                        subj.absent;
+
+                    const subPercentage =
+                        subTotal === 0
+                            ? "0.00"
+                            : (
+                                (subj.present /
+                                    subTotal) *
+                                100
+                            ).toFixed(2);
+
+                    return {
+                        name: subj.name,
+                        present: subj.present,
+                        absent: subj.absent,
+                        total: subTotal,
+                        percentage:
+                            subPercentage,
+                    };
+                });
+
+            setSubjectAttendance(
+                subjectAttendanceData
+            );
+
         } catch (error) {
-            console.error("Dashboard error:", error);
+
+            console.error(
+                "Dashboard error:",
+                error
+            );
+
         } finally {
+
             setLoading(false);
         }
     };

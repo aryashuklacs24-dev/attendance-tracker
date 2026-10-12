@@ -1,0 +1,369 @@
+/* =====================================================
+   NAVBAR (GLASSMORPHIC & RESPONSIVE)
+===================================================== */
+
+.navbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+.navbar-inner {
+  width: min(1200px, 92%);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+  gap: 20px;
+}
+
+/* =====================================================
+   BRAND
+===================================================== */
+.navbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: #0f172a;
+  font-size: 19px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.brand-icon-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.25);
+}
+
+.brand-text {
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+
+.brand-text strong {
+  color: #4f46e5;
+  font-weight: 800;
+}
+
+/* =====================================================
+   LINKS CONTAINER
+===================================================== */
+.navbar-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  gap: 16px;
+}
+
+.nav-items-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Nav Item Link */
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: #64748b;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: all 0.18s ease;
+}
+
+.nav-link svg {
+  color: #94a3b8;
+  transition: color 0.18s ease;
+}
+
+.nav-link:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.nav-link:hover svg {
+  color: #475569;
+}
+
+.nav-link.active-link {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.nav-link.active-link svg {
+  color: #4f46e5;
+}
+
+/* =====================================================
+   USER & LOGOUT
+===================================================== */
+.navbar-user-section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.user-profile-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  max-width: 190px;
+}
+
+.user-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1 0%, #818cf8 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.user-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Theme Toggle Button */
+.theme-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.theme-toggle-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  transform: translateY(-1px);
+}
+
+.theme-icon.moon {
+  color: #6366f1;
+}
+
+.theme-icon.sun {
+  color: #f59e0b;
+}
+
+.logout-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid #fee2e2;
+  border-radius: 10px;
+  background: #fff5f5;
+  color: #dc2626;
+  font-size: 13px;
+  font-weight: 600;
+  transition: all 0.18s ease;
+  cursor: pointer;
+}
+
+.logout-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  transform: translateY(-1px);
+}
+
+/* =====================================================
+   MOBILE MENU TOGGLE
+===================================================== */
+.menu-btn {
+  display: none;
+  color: #334155;
+  padding: 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.menu-btn:hover {
+  background: #f1f5f9;
+}
+
+/* =====================================================
+   RESPONSIVE DESIGN (TABLET & MOBILE)
+===================================================== */
+@media (max-width: 960px) {
+  .menu-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .navbar-links {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.1);
+    flex-direction: column;
+    align-items: stretch;
+    padding: 16px 20px;
+    gap: 16px;
+    display: none;
+    animation: menuSlideDown 0.2s ease-out;
+  }
+
+  @keyframes menuSlideDown {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .navbar-links.active {
+    display: flex;
+  }
+
+  .nav-items-group {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .nav-link {
+    padding: 11px 14px;
+    font-size: 15px;
+    border-radius: 8px;
+  }
+
+  .navbar-user-section {
+    flex-direction: column;
+    align-items: stretch;
+    padding-top: 14px;
+    border-top: 1px solid #f1f5f9;
+    gap: 10px;
+  }
+
+  .user-profile-badge {
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+
+  .logout-btn {
+    justify-content: center;
+    padding: 11px;
+    font-size: 14px;
+  }
+}
+
+/* =====================================================
+   DARK THEME NAVBAR OVERRIDES
+===================================================== */
+[data-theme="dark"] .navbar {
+  background: rgba(17, 24, 39, 0.88);
+  border-bottom-color: rgba(31, 41, 55, 0.8);
+}
+
+[data-theme="dark"] .navbar-brand {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .menu-btn {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .menu-btn:hover {
+  background: #1f2937;
+}
+
+[data-theme="dark"] .nav-link {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .nav-link:hover {
+  background: #1f2937;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .nav-link.active-link {
+  background: #1e1b4b;
+  color: #818cf8;
+}
+
+[data-theme="dark"] .theme-toggle-btn {
+  background: #1f2937;
+  border-color: #374151;
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .theme-toggle-btn:hover {
+  background: #374151;
+  border-color: #4b5563;
+}
+
+[data-theme="dark"] .user-profile-badge {
+  background: #1f2937;
+  border-color: #374151;
+}
+
+[data-theme="dark"] .user-name {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .logout-btn {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #f87171;
+}
+
+[data-theme="dark"] .logout-btn:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
+@media (max-width: 960px) {
+  [data-theme="dark"] .navbar-links {
+    background: #111827;
+    border-bottom-color: #1f2937;
+  }
+
+  [data-theme="dark"] .navbar-user-section {
+    border-top-color: #1f2937;
+  }
+}

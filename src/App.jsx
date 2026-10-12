@@ -8,6 +8,7 @@ import Attendance from "./pages/Attendance";
 import AttendanceSummary from "./components/AttendanceSummary";
 import AttendanceHistory from "./components/AttendanceHistory";
 
+
 import ProtectedRoute from "./components/ProtectedRoute";
 import PublicRoute from "./components/PublicRoute";
 
@@ -78,6 +79,7 @@ function App() {
           </ProtectedRoute>
         }
       />
+
 
       {/* Default route */}
       <Route path="/" element={<Navigate to="/login" replace />} />

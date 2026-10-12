@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -11,6 +11,7 @@ import {
   XCircle,
   Ban,
   Check,
+  X,
   BookOpen,
   CalendarDays,
 } from "lucide-react";
@@ -99,6 +100,7 @@ const AttendanceHistory = () => {
 
           historyData.push({
             date,
+            classKey,
             subjectName: classDetails.subjectName,
             startTime: classDetails.startTime,
             endTime: classDetails.endTime,
@@ -120,6 +122,24 @@ const AttendanceHistory = () => {
       console.error("Error fetching history:", error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleUpdateStatus = async (date, classKey, newStatus) => {
+    if (!user?.uid || !date || !classKey) return;
+    try {
+      const attendanceDocRef = doc(db, "users", user.uid, "attendance", date);
+      await setDoc(attendanceDocRef, { [classKey]: newStatus }, { merge: true });
+
+      setHistory((prev) =>
+        prev.map((item) =>
+          item.date === date && item.classKey === classKey
+            ? { ...item, status: newStatus }
+            : item
+        )
+      );
+    } catch (err) {
+      console.error("Error updating history status:", err);
     }
   };
 
@@ -321,6 +341,38 @@ const AttendanceHistory = () => {
                         <Clock size={14} />
                         <span>{item.startTime} – {item.endTime}</span>
                       </div>
+                    </div>
+
+                    <div className="history-card-actions">
+                      <button
+                        type="button"
+                        className={`history-action-btn btn-present ${isPresent ? "active" : ""}`}
+                        onClick={() => handleUpdateStatus(item.date, item.classKey, "present")}
+                        title="Mark Present"
+                      >
+                        <Check size={13} />
+                        <span>Present</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`history-action-btn btn-absent ${isAbsent ? "active" : ""}`}
+                        onClick={() => handleUpdateStatus(item.date, item.classKey, "absent")}
+                        title="Mark Absent"
+                      >
+                        <X size={13} />
+                        <span>Absent</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`history-action-btn btn-cancel ${isCancelled ? "active" : ""}`}
+                        onClick={() => handleUpdateStatus(item.date, item.classKey, "cancelled")}
+                        title="Mark Cancelled"
+                      >
+                        <Ban size={13} />
+                        <span>Cancel</span>
+                      </button>
                     </div>
                   </div>
                 );

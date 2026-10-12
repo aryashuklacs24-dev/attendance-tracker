@@ -1,5 +1,11 @@
 import { collection, getDocs, doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "./config";
+import {
+  dateKeyToLocalDate,
+  getUniqueWeeklySlots,
+  isDateOnOrAfterSemesterStart,
+  normalizeWeekday,
+} from "../utils/attendance";
 
 const DAY_NAMES = [
   "Sunday",
@@ -41,8 +47,6 @@ export const syncAutoAttendance = async (userId) => {
       });
     });
 
-    if (subjects.length === 0) return;
-
     // 2. Fetch extra classes
     const extraSnapshot = await getDocs(
       collection(db, "users", userId, "extraClasses")
@@ -63,53 +67,59 @@ export const syncAutoAttendance = async (userId) => {
 
     const todayDate = new Date();
     todayDate.setHours(0, 0, 0, 0);
+    const todayDateKey = formatDateKey(todayDate);
+    const dateKeysToProcess = new Set([todayDateKey]);
 
-    // Determine the earliest start date among subjects
-    let earliestDate = null;
-    subjects.forEach((subj) => {
-      if (subj.semesterStartDate) {
-        const [y, m, d] = subj.semesterStartDate.split("-").map(Number);
-        const dt = new Date(y, m - 1, d);
-        if (!isNaN(dt.getTime())) {
-          if (!earliestDate || dt < earliestDate) {
-            earliestDate = dt;
-          }
-        }
+    // A configured semester date enables backfill for that subject only.
+    // Subjects without one retain the existing optional-date behavior: today
+    // can be synced, but no historical start date is inferred.
+    subjects.forEach((subject) => {
+      const semesterStart = subject.semesterStartDate
+        ? dateKeyToLocalDate(subject.semesterStartDate)
+        : null;
+      if (!semesterStart || semesterStart > todayDate) return;
+
+      const current = new Date(semesterStart);
+      while (current <= todayDate) {
+        dateKeysToProcess.add(formatDateKey(current));
+        current.setDate(current.getDate() + 1);
       }
     });
 
-    // If no semesterStartDate configured on any subject, we check at least today
-    const startDate = earliestDate ? new Date(earliestDate) : new Date(todayDate);
-    if (startDate > todayDate) {
-      // Future semester start date, but today might have regular classes
-      startDate.setTime(todayDate.getTime());
-    }
+    // Extra classes have their own explicit dates and are independent of a
+    // subject's recurring timetable start date.
+    Object.keys(extraClassesByDate).forEach((dateKey) => {
+      if (dateKey <= todayDateKey && dateKeyToLocalDate(dateKey)) {
+        dateKeysToProcess.add(dateKey);
+      }
+    });
 
-    // Iterate day by day from startDate up to todayDate
-    const current = new Date(startDate);
-    while (current <= todayDate) {
-      const dateStr = formatDateKey(current);
-      const dayName = DAY_NAMES[current.getDay()];
+    const sortedDateKeys = [...dateKeysToProcess].sort();
+    for (const dateStr of sortedDateKeys) {
+      const date = dateKeyToLocalDate(dateStr);
+      if (!date) continue;
+      const dayName = DAY_NAMES[date.getDay()];
 
       // Collect all classes scheduled for this date
       const scheduledClasses = [];
+      const seenClassKeys = new Set();
 
       // Regular timetable slots
       subjects.forEach((subj) => {
-        // If subject has a semesterStartDate, only include dates >= semesterStartDate
-        if (subj.semesterStartDate) {
-          if (dateStr < subj.semesterStartDate) return;
-        }
+        const isConfigured = Boolean(subj.semesterStartDate);
+        if (
+          !isDateOnOrAfterSemesterStart(dateStr, subj.semesterStartDate) ||
+          (!isConfigured && dateStr !== todayDateKey)
+        ) return;
 
-        if (Array.isArray(subj.weeklySlots)) {
-          subj.weeklySlots.forEach((slot) => {
-            if (slot.day === dayName) {
-              scheduledClasses.push({
-                classKey: `${subj.id}_${slot.day}_${slot.startTime}_${slot.endTime}`,
-              });
-            }
-          });
-        }
+        getUniqueWeeklySlots(subj.id, subj.weeklySlots).forEach((slot) => {
+          if (normalizeWeekday(slot.day) !== dayName) return;
+
+          const classKey = `${subj.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
+          if (seenClassKeys.has(classKey)) return;
+          seenClassKeys.add(classKey);
+          scheduledClasses.push({ classKey });
+        });
       });
 
       // Extra classes scheduled on this date
@@ -137,8 +147,6 @@ export const syncAutoAttendance = async (userId) => {
           await setDoc(attendanceRef, newEntries, { merge: true });
         }
       }
-
-      current.setDate(current.getDate() + 1);
     }
   } catch (error) {
     console.error("Error in syncAutoAttendance:", error);

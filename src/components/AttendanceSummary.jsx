@@ -5,6 +5,13 @@ import { collection, getDocs } from "firebase/firestore";
 import { db } from "../firebase/config";
 
 import { useAuth } from "../context/AuthContext";
+import {
+  dateKeyToLocalDate,
+  getUniqueWeeklySlots,
+  isDateOnWeekday,
+  isDateOnOrAfterSemesterStart,
+  normalizeWeekday,
+} from "../utils/attendance";
 
 import {
 
@@ -49,6 +56,15 @@ import "../styles/AttendanceSummary.css";
 const RISK_THRESHOLD = 75;
 
 const NEAR_RISK_BUFFER = 5;
+const WEEKDAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
 
 
 
@@ -163,11 +179,9 @@ const AttendanceSummary = () => {
         subjects.push({
 
           id: subjectDoc.id,
-
           name: subject.name,
-
           weeklySlots: subject.weeklySlots || [],
-
+          semesterStartDate: subject.semesterStartDate || null,
         });
 
       });
@@ -189,8 +203,10 @@ const AttendanceSummary = () => {
 
 
       attendanceSnapshot.forEach((attendanceDoc) => {
-
-        attendanceRecords.push(attendanceDoc.data());
+        attendanceRecords.push({
+          date: attendanceDoc.id,
+          data: attendanceDoc.data(),
+        });
 
       });
 
@@ -241,26 +257,31 @@ const AttendanceSummary = () => {
 
 
       const result = subjects.map((subject) => {
-
         let present = 0;
-
         let absent = 0;
-
         let cancelled = 0;
+        const regularClassDays = new Map(
+          getUniqueWeeklySlots(subject.id, subject.weeklySlots).map((slot) => [
+            `${subject.id}_${slot.day}_${slot.startTime}_${slot.endTime}`,
+            normalizeWeekday(slot.day),
+          ])
+        );
 
 
 
-        attendanceRecords.forEach((record) => {
-
-          Object.entries(record).forEach(([classKey, status]) => {
-
-            const isNormalClass = classKey.startsWith(`${subject.id}_`);
-
+        attendanceRecords.forEach(({ date, data }) => {
+          Object.entries(data).forEach(([classKey, status]) => {
+            const isNormalClass = regularClassDays.has(classKey);
             const isExtraClass = classKey.startsWith(`extra_${subject.id}_`);
 
-
-
             if (!isNormalClass && !isExtraClass) return;
+            if (
+              isNormalClass &&
+              (!isDateOnWeekday(date, regularClassDays.get(classKey)) ||
+                !isDateOnOrAfterSemesterStart(date, subject.semesterStartDate))
+            ) {
+              return;
+            }
 
 
 
@@ -387,11 +408,34 @@ const AttendanceSummary = () => {
         // NEXT WEEK PREDICTION
         // Sum lecture units per slot (1-hr slot = 1 unit, 2-hr slot = 2 units)
 
-        const nextWeekClasses = subject.weeklySlots
+        const predictionStart = new Date();
+        predictionStart.setHours(0, 0, 0, 0);
+        const predictionEnd = new Date(predictionStart);
+        predictionEnd.setDate(predictionEnd.getDate() + 6);
+        const semesterStart = subject.semesterStartDate
+          ? dateKeyToLocalDate(subject.semesterStartDate)
+          : null;
 
-          ? subject.weeklySlots.reduce((sum, slot) => sum + getClassDuration(slot.startTime, slot.endTime), 0)
+        const nextWeekClasses = getUniqueWeeklySlots(
+          subject.id,
+          subject.weeklySlots
+        ).reduce((sum, slot) => {
+          const duration = getClassDuration(slot.startTime, slot.endTime);
+          if (!subject.semesterStartDate) return sum + duration;
+          if (!semesterStart) return sum;
 
-          : 0;
+          const weekdayIndex = WEEKDAYS.indexOf(normalizeWeekday(slot.day));
+          if (weekdayIndex < 0) return sum;
+
+          const daysUntilClass =
+            (weekdayIndex - predictionStart.getDay() + 7) % 7;
+          const classDate = new Date(predictionStart);
+          classDate.setDate(classDate.getDate() + daysUntilClass);
+
+          return classDate >= semesterStart && classDate <= predictionEnd
+            ? sum + duration
+            : sum;
+        }, 0);
 
 
 

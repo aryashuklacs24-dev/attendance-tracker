@@ -3,6 +3,12 @@ import { collection, getDocs, doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
 import {
+  getUniqueWeeklySlots,
+  isDateOnWeekday,
+  isDateOnOrAfterSemesterStart,
+  normalizeWeekday,
+} from "../utils/attendance";
+import {
   History,
   Calendar,
   Clock,
@@ -46,16 +52,16 @@ const AttendanceHistory = () => {
       const normalClassesMap = {};
       subjectsSnapshot.forEach((subjectDoc) => {
         const subject = subjectDoc.data();
-        if (subject.weeklySlots) {
-          subject.weeklySlots.forEach((slot) => {
-            const classKey = `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
-            normalClassesMap[classKey] = {
-              subjectName: subject.name,
-              startTime: slot.startTime,
-              endTime: slot.endTime,
-            };
-          });
-        }
+        getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
+          const classKey = `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
+          normalClassesMap[classKey] = {
+            subjectName: subject.name,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            day: normalizeWeekday(slot.day),
+            semesterStartDate: subject.semesterStartDate || null,
+          };
+        });
       });
 
       // 2. GET ALL EXTRA CLASSES
@@ -97,6 +103,16 @@ const AttendanceHistory = () => {
           }
 
           if (!classDetails) return;
+          if (
+            normalClassesMap[classKey] &&
+            (!isDateOnWeekday(date, classDetails.day) ||
+              !isDateOnOrAfterSemesterStart(
+                date,
+                classDetails.semesterStartDate
+              ))
+          ) {
+            return;
+          }
 
           historyData.push({
             date,

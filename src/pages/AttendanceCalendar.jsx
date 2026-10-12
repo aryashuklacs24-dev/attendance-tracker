@@ -2,6 +2,12 @@ import { useEffect, useState } from "react";
 import { collection, getDocs, doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
+import {
+  getUniqueWeeklySlots,
+  isDateOnWeekday,
+  isDateOnOrAfterSemesterStart,
+  normalizeWeekday,
+} from "../utils/attendance";
 import { Check, X, Ban } from "lucide-react";
 import "../styles/AttendanceCalendar.css";
 
@@ -37,34 +43,6 @@ const getWeekday = (dateKey) => {
   return new Date(year, month - 1, day).toLocaleDateString("en-US", {
     weekday: "long",
   });
-};
-
-const normalizeWeekday = (day) => {
-  if (!day) return "";
-
-  const normalized = String(day).trim().toLowerCase();
-  const aliases = {
-    mon: "Monday",
-    monday: "Monday",
-    tue: "Tuesday",
-    tues: "Tuesday",
-    tuesday: "Tuesday",
-    wed: "Wednesday",
-    weds: "Wednesday",
-    wednesday: "Wednesday",
-    thu: "Thursday",
-    thur: "Thursday",
-    thurs: "Thursday",
-    thursday: "Thursday",
-    fri: "Friday",
-    friday: "Friday",
-    sat: "Saturday",
-    saturday: "Saturday",
-    sun: "Sunday",
-    sunday: "Sunday",
-  };
-
-  return aliases[normalized] || "";
 };
 
 function AttendanceCalendar({ embedded = false }) {
@@ -111,8 +89,8 @@ function AttendanceCalendar({ embedded = false }) {
             getDocs(extraClassesRef),
           ]);
 
-        const subjectNames = {};
-        const classLookup = {};
+          const subjectNames = {};
+          const classLookup = {};
         const regularClassesByDay = {};
         const extraClassesByDate = {};
 
@@ -123,11 +101,10 @@ function AttendanceCalendar({ embedded = false }) {
             typeof subject.name === "string" && subject.name.trim()
               ? subject.name.trim()
               : "Unnamed subject";
-
+          subjectNames[subjectDoc.id] = subjectName;
           subjectNames[subjectDoc.id] = subjectName;
 
-          (Array.isArray(subject.weeklySlots) ? subject.weeklySlots : []).forEach(
-            (slot) => {
+          getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
               const day = normalizeWeekday(slot.day);
               const startTime = slot.startTime || "";
               const endTime = slot.endTime || "";
@@ -142,6 +119,7 @@ function AttendanceCalendar({ embedded = false }) {
                 type: "Regular class",
                 classKey,
                 isExtraClass: false,
+                semesterStartDate: subject.semesterStartDate || null,
               };
 
               classLookup[classKey] = classDetails;
@@ -153,8 +131,7 @@ function AttendanceCalendar({ embedded = false }) {
 
                 regularClassesByDay[day].push(classDetails);
               }
-            }
-          );
+            });
         });
 
         // Build extra classes. Use subjectId as a fallback when subjectName
@@ -195,9 +172,11 @@ function AttendanceCalendar({ embedded = false }) {
         // classes for the date, then sort all classes by start time.
         const getClassesForDate = (dateKey) => {
           const weekday = getWeekday(dateKey);
-          const regular = (regularClassesByDay[weekday] || []).map((item) => ({
-            ...item,
-          }));
+          const regular = (regularClassesByDay[weekday] || [])
+            .filter((item) =>
+              isDateOnOrAfterSemesterStart(dateKey, item.semesterStartDate)
+            )
+            .map((item) => ({ ...item }));
           const extras = (extraClassesByDate[dateKey] || []).map((item) => ({
             ...item,
           }));
@@ -224,6 +203,17 @@ function AttendanceCalendar({ embedded = false }) {
               const details = classLookup[classKey];
 
               if (details) {
+                if (
+                  !details.isExtraClass &&
+                  (!isDateOnWeekday(dateKey, details.day) ||
+                    !isDateOnOrAfterSemesterStart(
+                      dateKey,
+                      details.semesterStartDate
+                    ))
+                ) {
+                  return null;
+                }
+
                 return {
                   key: classKey,
                   subjectName: details.subjectName || "Subject unavailable",
@@ -234,63 +224,36 @@ function AttendanceCalendar({ embedded = false }) {
                 };
               }
 
-              // 2. Legacy numeric keys ("0", "1") or indexed keys
-              // ("class_0", "class_1"). Match the date's complete schedule
-              // in the same start-time order used by Attendance.jsx.
+              // 2. Legacy numeric keys do not contain class identity. Do not
+              // associate them with today's schedule by array position.
               const legacyMatch = classKey.match(/^(?:class_)?(\d+)$/);
 
               if (legacyMatch) {
-                const index = Number(legacyMatch[1]);
-                const legacyClass = classesForDate[index];
-
-                if (legacyClass) {
-                  return {
-                    key: classKey,
-                    subjectName:
-                      legacyClass.subjectName || "Subject unavailable",
-                    startTime: legacyClass.startTime || "",
-                    endTime: legacyClass.endTime || "",
-                    type: legacyClass.type || "Regular class",
-                    status,
-                  };
-                }
-              }
-
-              // 3. Recover details from a key containing subject ID,
-              // weekday, and start/end times. The day segment may be a full
-              // weekday name, an abbreviation, or any other stored value, so
-              // we match any non-underscore sequence between the subject ID
-              // and the two HH:MM time fields.
-              const keyMatch = classKey.match(
-                /^(.+)_([^_]+)_(\d{2}:\d{2})_(\d{2}:\d{2})$/
-              );
-
-              if (keyMatch) {
-                const [, subjectId, , startTime, endTime] = keyMatch;
-
                 return {
                   key: classKey,
-                  subjectName:
-                    subjectNames[subjectId] || "Subject unavailable",
-                  startTime,
-                  endTime,
-                  type: "Regular class",
+                  subjectName: "Legacy attendance record",
+                  startTime: "",
+                  endTime: "",
+                  type: "Unmatched legacy record",
                   status,
                 };
               }
 
-              // 4. Do not display "undefined" for older/unrecognized records.
+              // Do not infer a regular lecture from a stale or unknown key.
+              // Only current timetable slots and explicitly stored extra
+              // classes may be mapped to named classes.
+              if (!classKey.startsWith("extra_")) return null;
+
               return {
                 key: classKey,
-                subjectName: "Subject unavailable",
+                subjectName: "Extra class",
                 startTime: "",
                 endTime: "",
-                type: classKey.startsWith("extra_")
-                  ? "Extra class"
-                  : "Class details not linked",
+                type: "Extra class",
                 status,
               };
-            });
+            })
+            .filter(Boolean);
 
           records[dateKey] = {
             classes,

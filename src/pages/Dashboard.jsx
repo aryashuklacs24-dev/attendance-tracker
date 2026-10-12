@@ -10,6 +10,12 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { db } from "../firebase/config";
 import {
+    isDateOnWeekday,
+    getUniqueWeeklySlots,
+    isDateOnOrAfterSemesterStart,
+    normalizeWeekday,
+} from "../utils/attendance";
+import {
     BookOpen,
     Calendar,
     CheckCircle2,
@@ -122,27 +128,24 @@ function Dashboard() {
             subjectsSnapshot.forEach((subjectDoc) => {
                 const subject = subjectDoc.data();
 
-                if (subject.weeklySlots) {
-                    subject.weeklySlots.forEach((slot) => {
-
-                        if (slot.day === today) {
-
-                            normalClassesToday++;
-
-                            todayClassList.push({
-                                subjectId: subjectDoc.id,
-                                subjectName: subject.name,
-                                startTime: slot.startTime,
-                                endTime: slot.endTime,
-
-                                classKey:
-                                    `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`,
-
-                                isExtraClass: false,
-                            });
-                        }
-                    });
+                if (!isDateOnOrAfterSemesterStart(todayDate, subject.semesterStartDate)) {
+                    return;
                 }
+
+                getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
+                    if (normalizeWeekday(slot.day) !== today) return;
+
+                    normalClassesToday++;
+
+                    todayClassList.push({
+                        subjectId: subjectDoc.id,
+                        subjectName: subject.name,
+                        startTime: slot.startTime,
+                        endTime: slot.endTime,
+                        classKey: `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`,
+                        isExtraClass: false,
+                    });
+                });
             });
 
             // =========================
@@ -311,6 +314,7 @@ function Dashboard() {
             // 12. CREATE VALID CLASS KEYS
             // =========================
 
+            const regularClassDetails = new Map();
             const validClassKeys = new Set();
 
             // Normal weekly classes
@@ -319,20 +323,19 @@ function Dashboard() {
                 const subject =
                     subjectDoc.data();
 
-                if (subject.weeklySlots) {
+                getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
+                    const classKey =
+                        `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
 
-                    subject.weeklySlots.forEach(
-                        (slot) => {
-
-                            const classKey =
-                                `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
-
-                            validClassKeys.add(
-                                classKey
-                            );
+                    validClassKeys.add(classKey);
+                    regularClassDetails.set(
+                        classKey,
+                        {
+                            semesterStartDate: subject.semesterStartDate || null,
+                            day: normalizeWeekday(slot.day),
                         }
                     );
-                }
+                });
             });
 
             // Extra classes
@@ -377,6 +380,22 @@ function Dashboard() {
                                 !validClassKeys.has(
                                     classKey
                                 )
+                            ) {
+                                return;
+                            }
+
+                            const regularDetails =
+                                regularClassDetails.get(classKey);
+                            if (
+                                regularDetails &&
+                                (!isDateOnWeekday(
+                                    attendanceDoc.id,
+                                    regularDetails.day
+                                ) ||
+                                !isDateOnOrAfterSemesterStart(
+                                    attendanceDoc.id,
+                                    regularDetails.semesterStartDate
+                                ))
                             ) {
                                 return;
                             }

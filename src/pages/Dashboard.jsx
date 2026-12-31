@@ -9,9 +9,13 @@ import {
 } from "firebase/firestore";
 import { useAuth } from "../context/AuthContext";
 import { db } from "../firebase/config";
+import { syncAutoAttendance } from "../firebase/attendanceSync";
 import {
+    getClassDuration,
+    getRegularClassDuration,
     isDateOnWeekday,
     getUniqueWeeklySlots,
+    isHolidayDate,
     isDateOnOrAfterSemesterStart,
     normalizeWeekday,
 } from "../utils/attendance";
@@ -29,7 +33,8 @@ import {
     History,
     Sparkles,
     Check,
-    Ban
+    Ban,
+    Coffee,
 } from "lucide-react";
 import "../styles/Dashboard.css";
 
@@ -62,16 +67,7 @@ function Dashboard() {
     const fetchDashboardData = async () => {
         try {
             setLoading(true);
-
-            // Helper: returns duration in hours (= lecture units)
-            // 1-hr class = 1 lecture, 2-hr class = 2 lectures, etc.
-            const getClassDuration = (startTime, endTime) => {
-                if (!startTime || !endTime) return 1;
-                const [sh, sm] = startTime.split(":").map(Number);
-                const [eh, em] = endTime.split(":").map(Number);
-                const duration = (eh * 60 + em - (sh * 60 + sm)) / 60;
-                return duration > 0 ? duration : 1;
-            };
+            await syncAutoAttendance(user.uid);
 
             // =========================
             // 1. GET SUBJECTS
@@ -99,6 +95,13 @@ function Dashboard() {
 
             const today = days[new Date().getDay()];
             const todayDate = getTodayDate();
+            const holidaySnapshot = await getDocs(
+                collection(db, "users", user.uid, "holidays")
+            );
+            const holidayRanges = holidaySnapshot.docs.map((holidayDoc) =>
+                holidayDoc.data()
+            );
+            const todayIsHoliday = isHolidayDate(todayDate, holidayRanges);
 
             // =========================
             // 3. PREPARE SUBJECT STATS
@@ -125,7 +128,7 @@ function Dashboard() {
 
             const todayClassList = [];
 
-            subjectsSnapshot.forEach((subjectDoc) => {
+            if (!todayIsHoliday) subjectsSnapshot.forEach((subjectDoc) => {
                 const subject = subjectDoc.data();
 
                 if (!isDateOnOrAfterSemesterStart(todayDate, subject.semesterStartDate)) {
@@ -163,21 +166,25 @@ function Dashboard() {
 
             let extraClassesToday = 0;
 
-            // Build a lookup of extra class durations for lecture-weighted counting
+            // Build lookup maps for extra classes
             const extraClassDurations = {};
+            const extraClassDates = {};
+            const extraClassSubjects = {};
 
             extraClassesSnapshot.forEach((extraDoc) => {
 
                 const extraClass = extraDoc.data();
                 const classKey = `extra_${extraClass.subjectId}_${extraDoc.id}`;
 
-                // Store duration for all extra classes (not just today)
+                // Store metadata for all extra classes (not just today)
                 extraClassDurations[classKey] = getClassDuration(
                     extraClass.startTime,
                     extraClass.endTime
                 );
+                extraClassDates[classKey] = extraClass.date || "";
+                extraClassSubjects[classKey] = extraClass.subjectId || "";
 
-                if (extraClass.date === todayDate) {
+                if (!todayIsHoliday && extraClass.date === todayDate) {
 
                     extraClassesToday++;
 
@@ -331,6 +338,7 @@ function Dashboard() {
                     regularClassDetails.set(
                         classKey,
                         {
+                            subjectId: subjectDoc.id,
                             semesterStartDate: subject.semesterStartDate || null,
                             day: normalizeWeekday(slot.day),
                         }
@@ -366,6 +374,9 @@ function Dashboard() {
 
             attendanceSnapshot.forEach(
                 (attendanceDoc) => {
+                if (isHolidayDate(attendanceDoc.id, holidayRanges)) {
+                    return;
+                }
 
                     const attendanceData =
                         attendanceDoc.data();
@@ -380,6 +391,14 @@ function Dashboard() {
                                 !validClassKeys.has(
                                     classKey
                                 )
+                            ) {
+                                return;
+                            }
+
+                            if (
+                                classKey.startsWith("extra_") &&
+                                extraClassDates[classKey] &&
+                                extraClassDates[classKey] !== attendanceDoc.id
                             ) {
                                 return;
                             }
@@ -420,13 +439,7 @@ function Dashboard() {
                                 // Extra class: use precomputed duration map
                                 duration = extraClassDurations[classKey] || 1;
                             } else {
-                                // Normal class key: subjectId_day_startTime_endTime
-                                const parts = classKey.split("_");
-                                if (parts.length >= 4) {
-                                    const startTime = parts[parts.length - 2];
-                                    const endTime = parts[parts.length - 1];
-                                    duration = getClassDuration(startTime, endTime);
-                                }
+                                duration = getRegularClassDuration(classKey);
                             }
 
                             // Overall attendance (duration-weighted)
@@ -448,46 +461,18 @@ function Dashboard() {
                             // SUBJECT-WISE ATTENDANCE
                             // =========================
 
-                            Object.keys(
-                                subjectStats
-                            ).forEach(
-                                (subjectId) => {
+                            const targetSubjectId = regularDetails
+                                ? regularDetails.subjectId
+                                : extraClassSubjects[classKey];
 
-                                    const isNormal =
-                                        classKey.startsWith(
-                                            `${subjectId}_`
-                                        );
-
-                                    const isExtra =
-                                        classKey.startsWith(
-                                            `extra_${subjectId}_`
-                                        );
-
-                                    if (
-                                        isNormal ||
-                                        isExtra
-                                    ) {
-
-                                        if (
-                                            status ===
-                                            "present"
-                                        ) {
-                                            subjectStats[
-                                                subjectId
-                                            ].present += duration;
-                                        }
-
-                                        if (
-                                            status ===
-                                            "absent"
-                                        ) {
-                                            subjectStats[
-                                                subjectId
-                                            ].absent += duration;
-                                        }
-                                    }
+                            if (targetSubjectId && subjectStats[targetSubjectId]) {
+                                if (status === "present") {
+                                    subjectStats[targetSubjectId].present += duration;
                                 }
-                            );
+                                if (status === "absent") {
+                                    subjectStats[targetSubjectId].absent += duration;
+                                }
+                            }
                         }
                     );
                 }
@@ -696,7 +681,7 @@ function Dashboard() {
                             Make sure to attend upcoming scheduled classes regularly to recover your percentage.
                         </p>
                     </div>
-                    <Link to="/attendance-summary" className="warning-action-btn">
+                    <Link to="/predictor" className="warning-action-btn">
                         View Recovery Simulator <ArrowRight size={16} />
                     </Link>
                 </div>
@@ -754,6 +739,12 @@ function Dashboard() {
                                             <>
                                                 <Ban size={14} />
                                                 <span>Cancelled</span>
+                                            </>
+                                        )}
+                                        {item.status === "leave" && (
+                                            <>
+                                                <Coffee size={14} />
+                                                <span>Leave</span>
                                             </>
                                         )}
                                         {item.status === "not-marked" && (

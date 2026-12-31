@@ -383,6 +383,12 @@
   border: 1px solid #e2e8f0;
 }
 
+.status-badge.leave {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
 .status-badge.not-marked {
   background: #fffbeb;
   color: #b45309;

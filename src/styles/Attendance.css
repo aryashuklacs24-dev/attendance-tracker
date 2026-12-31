@@ -298,6 +298,11 @@
   background: #f8fafc;
 }
 
+.attendance-session-card.leave {
+  border-color: #c4b5fd;
+  background: #faf5ff;
+}
+
 .session-card-header {
   display: flex;
   align-items: flex-start;
@@ -364,10 +369,16 @@
   border: 1px solid #e2e8f0;
 }
 
+.active-status-bar.leave {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
 /* Action Buttons */
 .session-actions-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -438,6 +449,23 @@
 .btn-cancel.selected {
   background: #64748b;
   border-color: #64748b;
+  color: #ffffff;
+}
+
+.btn-leave {
+  background: #faf5ff;
+  border-color: #ddd6fe;
+  color: #6d28d9;
+}
+
+.btn-leave:hover {
+  background: #f3e8ff;
+  border-color: #c4b5fd;
+}
+
+.btn-leave.selected {
+  background: #7c3aed;
+  border-color: #7c3aed;
   color: #ffffff;
 }
 
@@ -630,6 +658,11 @@
   border-color: var(--color-border);
 }
 
+[data-theme="dark"] .attendance-session-card.leave {
+  background: rgba(124, 58, 237, 0.08);
+  border-color: rgba(167, 139, 250, 0.4);
+}
+
 [data-theme="dark"] .session-info h3 {
   color: var(--color-text-primary);
 }
@@ -656,6 +689,12 @@
   background: var(--color-bg);
   border-color: var(--color-border);
   color: var(--color-text-muted);
+}
+
+[data-theme="dark"] .active-status-bar.leave {
+  background: rgba(124, 58, 237, 0.12);
+  border-color: rgba(167, 139, 250, 0.3);
+  color: #c4b5fd;
 }
 
 /* Action Buttons */
@@ -707,5 +746,17 @@
 [data-theme="dark"] .btn-cancel.selected {
   background: #475569;
   border-color: #475569;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .btn-leave {
+  background: rgba(124, 58, 237, 0.1);
+  border-color: rgba(167, 139, 250, 0.3);
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] .btn-leave.selected {
+  background: #7c3aed;
+  border-color: #7c3aed;
   color: #ffffff;
 }

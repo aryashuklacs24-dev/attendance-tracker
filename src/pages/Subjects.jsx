@@ -6,13 +6,10 @@ import {
   deleteDoc,
   doc,
   updateDoc,
-  setDoc,
-  getDoc,
-  writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
-import { syncAutoAttendance } from "../firebase/attendanceSync";
+import { syncSubjectAttendance } from "../firebase/attendanceSync";
 import {
   dateKeyToLocalDate,
   getUniqueWeeklySlots,
@@ -55,6 +52,7 @@ function Subjects() {
   const [subjects, setSubjects] = useState([]);
   const [editingSubjectId, setEditingSubjectId] = useState(null);
   const [editSubject, setEditSubject] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [toast, setToast] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [viewMode, setViewMode] = useState("cards"); // 'cards' | 'timetable'
@@ -101,7 +99,7 @@ function Subjects() {
   };
 
   const hasTimeOverlap = (slot1, slot2) => {
-    if (slot1.day !== slot2.day) return false;
+    if (normalizeWeekday(slot1.day) !== normalizeWeekday(slot2.day)) return false;
     const start1 = convertToMinutes(slot1.startTime);
     const end1 = convertToMinutes(slot1.endTime);
     const start2 = convertToMinutes(slot2.startTime);
@@ -137,62 +135,6 @@ function Subjects() {
     const m = String(date.getMonth() + 1).padStart(2, "0");
     const d = String(date.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
-  };
-
-  // =============================
-  // BACKFILL PAST ATTENDANCE
-  // Fill only missing regular-class attendance from the configured start date.
-  // =============================
-  const backfillPastAttendance = async (subjectId, slots, startDate) => {
-    const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    if (!startDate) return;
-
-    // Parse startDate in local time (avoid timezone shift from UTC)
-    const start = dateKeyToLocalDate(startDate);
-    if (!start) return;
-
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    if (start > yesterday) return; // No past dates to backfill
-
-    const current = new Date(start);
-
-    while (current <= yesterday) {
-      const dayName = DAY_NAMES[current.getDay()];
-      const dateStr = formatLocalDate(current);
-
-      // Find slots that match this day of the week
-      const matchingSlots = getUniqueWeeklySlots(subjectId, slots).filter(
-        (slot) => normalizeWeekday(slot.day) === dayName
-      );
-
-      if (matchingSlots.length > 0) {
-        const attendanceRef = doc(db, "users", user.uid, "attendance", dateStr);
-
-        // Only write keys that don't already exist
-        const existingDoc = await getDoc(attendanceRef);
-        const existingData = existingDoc.exists() ? existingDoc.data() : {};
-
-        const newEntries = {};
-        matchingSlots.forEach((slot) => {
-          const classKey = `${subjectId}_${slot.day}_${slot.startTime}_${slot.endTime}`;
-          if (!existingData[classKey]) {
-            newEntries[classKey] = "present";
-          }
-        });
-
-        if (Object.keys(newEntries).length > 0) {
-          await setDoc(attendanceRef, newEntries, { merge: true });
-        }
-      }
-
-      current.setDate(current.getDate() + 1);
-    }
   };
 
   const handleAddSubject = async (e) => {
@@ -254,11 +196,14 @@ function Subjects() {
         createdAt: new Date().toISOString(),
       });
 
-      // Auto-backfill past attendance from semester start date
-      if (semesterStartDate) {
-        await backfillPastAttendance(docRef.id, weeklySlots, semesterStartDate);
-      }
-      await syncAutoAttendance(user.uid);
+      // Sync attendance for this subject (backfills from start date or today).
+      await syncSubjectAttendance(
+        user.uid,
+        docRef.id,
+        weeklySlots,
+        semesterStartDate || null,
+        null
+      );
 
       showToast("success", `Subject "${subjectName.trim()}" added successfully!`);
       setSubjectName("");
@@ -364,19 +309,24 @@ function Subjects() {
     }
 
     try {
+      setSavingEdit(true);
+      const newSemesterStart = editSubject.semesterStartDate || null;
+      const oldSemesterStart = editSubject.oldSemesterStartDate || null;
+
       await updateDoc(doc(db, "users", user.uid, "subjects", editSubject.id), {
         name: editSubject.name.trim(),
         weeklySlots: editSubject.weeklySlots,
-        semesterStartDate: editSubject.semesterStartDate || null,
+        semesterStartDate: newSemesterStart,
       });
 
-      // Adjust past attendance if semester start date was added, changed, or removed
-      await backfillPastAttendance(
+      // Clean up stale/mismatched/out-of-range records and backfill missing classes.
+      await syncSubjectAttendance(
+        user.uid,
         editSubject.id,
         editSubject.weeklySlots,
-        editSubject.semesterStartDate || null
+        newSemesterStart,
+        oldSemesterStart
       );
-      await syncAutoAttendance(user.uid);
 
       showToast("success", "Subject updated successfully!");
       setEditingSubjectId(null);
@@ -385,6 +335,8 @@ function Subjects() {
     } catch (error) {
       console.error("Error updating subject:", error);
       showToast("error", "Failed to update subject.");
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -675,7 +627,7 @@ function Subjects() {
                         className="edit-subject-input"
                         value={editSubject.semesterStartDate || ""}
                         onChange={(e) =>
-                          setEditSubject({ ...editSubject, semesterStartDate: e.target.value || null })
+                          setEditSubject({ ...editSubject, semesterStartDate: e.target.value })
                         }
                         max={formatLocalDate(new Date())}
                       />
@@ -739,12 +691,22 @@ function Subjects() {
                         type="button"
                         className="btn btn-success"
                         onClick={handleUpdateSubject}
+                        disabled={savingEdit}
                       >
-                        <Check size={16} /> Save Changes
+                        {savingEdit ? (
+                          <>
+                            <span className="spinner"></span> Saving...
+                          </>
+                        ) : (
+                          <>
+                            <Check size={16} /> Save Changes
+                          </>
+                        )}
                       </button>
                       <button
                         type="button"
                         className="btn btn-secondary"
+                        disabled={savingEdit}
                         onClick={() => {
                           setEditingSubjectId(null);
                           setEditSubject(null);
@@ -775,6 +737,7 @@ function Subjects() {
                             setEditSubject({
                               ...subject,
                               semesterStartDate: subject.semesterStartDate || "",
+                              oldSemesterStartDate: subject.semesterStartDate || "",
                               weeklySlots: subject.weeklySlots
                                 ? subject.weeklySlots.map((s) => ({ ...s }))
                                 : [],
@@ -813,10 +776,10 @@ function Subjects() {
                       )}
                     </div>
 
-                    {subject.semesterStartDate && (
+                    {subject.semesterStartDate && dateKeyToLocalDate(subject.semesterStartDate) && (
                       <div className="semester-start-display">
                         <Calendar size={13} />
-                        <span>Semester starts: <strong>{new Date(subject.semesterStartDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</strong></span>
+                        <span>Semester starts: <strong>{dateKeyToLocalDate(subject.semesterStartDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</strong></span>
                       </div>
                     )}
                   </div>

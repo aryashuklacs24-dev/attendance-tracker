@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { collection, getDocs, doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
+import { syncAutoAttendance } from "../firebase/attendanceSync";
 import {
   getUniqueWeeklySlots,
+  isHolidayDate,
   isDateOnWeekday,
   isDateOnOrAfterSemesterStart,
   normalizeWeekday,
@@ -21,7 +23,7 @@ const weekdays = [
   "Sunday",
 ];
 
-const validStatuses = ["present", "absent", "cancelled"];
+const validStatuses = ["present", "absent", "cancelled", "leave"];
 
 const formatDateKey = (year, month, day) =>
   `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -37,19 +39,12 @@ const formatDate = (dateKey) => {
   });
 };
 
-const getWeekday = (dateKey) => {
-  const [year, month, day] = dateKey.split("-").map(Number);
-
-  return new Date(year, month - 1, day).toLocaleDateString("en-US", {
-    weekday: "long",
-  });
-};
-
 function AttendanceCalendar({ embedded = false }) {
   const { user } = useAuth();
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [attendanceByDate, setAttendanceByDate] = useState({});
+  const [holidayRanges, setHolidayRanges] = useState([]);
   const [selectedDate, setSelectedDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -68,6 +63,7 @@ function AttendanceCalendar({ embedded = false }) {
       setError("");
 
       try {
+        await syncAutoAttendance(user.uid);
         const subjectsRef = collection(db, "users", user.uid, "subjects");
         const attendanceRef = collection(
           db,
@@ -81,19 +77,22 @@ function AttendanceCalendar({ embedded = false }) {
           user.uid,
           "extraClasses"
         );
+        const holidaysRef = collection(db, "users", user.uid, "holidays");
 
-        const [subjectSnapshot, attendanceSnapshot, extraSnapshot] =
+        const [subjectSnapshot, attendanceSnapshot, extraSnapshot, holidaySnapshot] =
           await Promise.all([
             getDocs(subjectsRef),
             getDocs(attendanceRef),
             getDocs(extraClassesRef),
+            getDocs(holidaysRef),
           ]);
+        const ranges = holidaySnapshot.docs.map((holidayDoc) =>
+          holidayDoc.data()
+        );
+        setHolidayRanges(ranges);
 
           const subjectNames = {};
           const classLookup = {};
-        const regularClassesByDay = {};
-        const extraClassesByDate = {};
-
         // Build regular timetable records, preserving subject IDs for exact lookups.
         subjectSnapshot.forEach((subjectDoc) => {
           const subject = subjectDoc.data();
@@ -101,7 +100,6 @@ function AttendanceCalendar({ embedded = false }) {
             typeof subject.name === "string" && subject.name.trim()
               ? subject.name.trim()
               : "Unnamed subject";
-          subjectNames[subjectDoc.id] = subjectName;
           subjectNames[subjectDoc.id] = subjectName;
 
           getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
@@ -124,13 +122,6 @@ function AttendanceCalendar({ embedded = false }) {
 
               classLookup[classKey] = classDetails;
 
-              if (day) {
-                if (!regularClassesByDay[day]) {
-                  regularClassesByDay[day] = [];
-                }
-
-                regularClassesByDay[day].push(classDetails);
-              }
             });
         });
 
@@ -159,32 +150,7 @@ function AttendanceCalendar({ embedded = false }) {
 
           classLookup[classKey] = extraDetails;
 
-          if (extra.date) {
-            if (!extraClassesByDate[extra.date]) {
-              extraClassesByDate[extra.date] = [];
-            }
-
-            extraClassesByDate[extra.date].push(extraDetails);
-          }
         });
-
-        // Match the ordering in Attendance.jsx: combine regular and extra
-        // classes for the date, then sort all classes by start time.
-        const getClassesForDate = (dateKey) => {
-          const weekday = getWeekday(dateKey);
-          const regular = (regularClassesByDay[weekday] || [])
-            .filter((item) =>
-              isDateOnOrAfterSemesterStart(dateKey, item.semesterStartDate)
-            )
-            .map((item) => ({ ...item }));
-          const extras = (extraClassesByDate[dateKey] || []).map((item) => ({
-            ...item,
-          }));
-
-          return [...regular, ...extras].sort((a, b) =>
-            (a.startTime || "").localeCompare(b.startTime || "")
-          );
-        };
 
         const records = {};
 
@@ -194,8 +160,15 @@ function AttendanceCalendar({ embedded = false }) {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
 
           const data = attendanceDoc.data();
-          const classesForDate = getClassesForDate(dateKey);
-
+          if (isHolidayDate(dateKey, ranges)) {
+            records[dateKey] = {
+              classes: [],
+              statuses: [],
+              hasExtraClass: false,
+              isHoliday: true,
+            };
+            return;
+          }
           const classes = Object.entries(data)
             .filter(([, status]) => validStatuses.includes(status))
             .map(([classKey, status]) => {
@@ -213,13 +186,22 @@ function AttendanceCalendar({ embedded = false }) {
                 ) {
                   return null;
                 }
+                if (
+                  details.isExtraClass &&
+                  details.date &&
+                  details.date !== dateKey
+                ) {
+                  return null;
+                }
 
                 return {
                   key: classKey,
+                  subjectId: details.subjectId,
                   subjectName: details.subjectName || "Subject unavailable",
                   startTime: details.startTime || "",
                   endTime: details.endTime || "",
                   type: details.type || "Class",
+                  isExtraClass: details.isExtraClass,
                   status,
                 };
               }
@@ -259,6 +241,7 @@ function AttendanceCalendar({ embedded = false }) {
             classes,
             statuses: [...new Set(classes.map((item) => item.status))],
             hasExtraClass: classes.some((item) => item.type === "Extra class"),
+            isHoliday: isHolidayDate(dateKey, ranges),
           };
         });
 
@@ -435,6 +418,9 @@ function AttendanceCalendar({ embedded = false }) {
                       day === null ? "calendar-empty-day" : "",
                       isToday(day) ? "calendar-today" : "",
                       isSelected ? "calendar-selected-day" : "",
+                      dateKey && isHolidayDate(dateKey, holidayRanges)
+                        ? "calendar-holiday"
+                        : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
@@ -463,6 +449,9 @@ function AttendanceCalendar({ embedded = false }) {
                         {isToday(day) && (
                           <span className="calendar-today-label">Today</span>
                         )}
+                        {dateKey && isHolidayDate(dateKey, holidayRanges) && (
+                          <span className="calendar-holiday-label">Holiday</span>
+                        )}
 
                         {record && (
                           <div className="calendar-day-dots">
@@ -482,6 +471,12 @@ function AttendanceCalendar({ embedded = false }) {
                               <span
                                 className="legend-dot legend-cancelled"
                                 title="Cancelled"
+                              />
+                            )}
+                            {record.statuses.includes("leave") && (
+                              <span
+                                className="legend-dot legend-leave"
+                                title="Leave"
                               />
                             )}
                             {record.hasExtraClass && (
@@ -510,6 +505,9 @@ function AttendanceCalendar({ embedded = false }) {
                 <span className="legend-dot legend-cancelled" /> Cancelled
               </div>
               <div>
+                <span className="legend-dot legend-leave" /> Leave
+              </div>
+              <div>
                 <span className="legend-dot legend-extra" /> Extra class
               </div>
             </div>
@@ -522,7 +520,9 @@ function AttendanceCalendar({ embedded = false }) {
               <section className="calendar-details">
                 <h3>{formatDate(selectedDate)}</h3>
 
-                {!selectedRecord || selectedRecord.classes.length === 0 ? (
+                {isHolidayDate(selectedDate, holidayRanges) ? (
+                  <p className="calendar-note">Holiday — no classes scheduled.</p>
+                ) : !selectedRecord || selectedRecord.classes.length === 0 ? (
                   <p className="calendar-note">
                     No saved attendance records for this date.
                   </p>
@@ -570,6 +570,14 @@ function AttendanceCalendar({ embedded = false }) {
                           >
                             <Ban size={14} />
                             <span>Cancel</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`cal-status-btn cal-btn-leave ${item.status === "leave" ? "active" : ""}`}
+                            onClick={() => handleUpdateStatus(selectedDate, item.key, "leave")}
+                            title="Mark Leave"
+                          >
+                            <span>Leave</span>
                           </button>
                         </div>
                       </div>

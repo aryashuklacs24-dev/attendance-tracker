@@ -35,19 +35,15 @@ import {
 
 
 import { db } from "../firebase/config";
-
 import { useAuth } from "../context/AuthContext";
-
 import { syncAutoAttendance } from "../firebase/attendanceSync";
-
+import HolidayManager from "../components/HolidayManager";
 import {
-
+  dateKeyToLocalDate,
   getUniqueWeeklySlots,
-
   isDateOnOrAfterSemesterStart,
-
+  isHolidayDate,
   normalizeWeekday,
-
 } from "../utils/attendance";
 
 
@@ -81,6 +77,7 @@ import {
 
 
   Ban,
+  Coffee,
 
 
 
@@ -129,6 +126,7 @@ function Attendance() {
 
 
   const [today, setToday] = useState("");
+  const [isTodayHoliday, setIsTodayHoliday] = useState(false);
 
 
 
@@ -469,21 +467,27 @@ function Attendance() {
       const subjectsSnapshot = await getDocs(
         collection(db, "users", user.uid, "subjects")
       );
+      const holidaySnapshot = await getDocs(
+        collection(db, "users", user.uid, "holidays")
+      );
+      const holidayRanges = holidaySnapshot.docs.map((holidayDoc) =>
+        holidayDoc.data()
+      );
+      const todayIsHoliday = isHolidayDate(todayDate, holidayRanges);
+      setIsTodayHoliday(todayIsHoliday);
 
       const normalClasses = [];
       const seenClassKeys = new Set();
 
-      subjectsSnapshot.forEach((subjectDoc) => {
+      if (!todayIsHoliday) subjectsSnapshot.forEach((subjectDoc) => {
         const subject = subjectDoc.data();
 
         // Do not show a subject's classes before its semester starts.
-        if (subject.semesterStartDate && todayDate < subject.semesterStartDate) {
+        if (!isDateOnOrAfterSemesterStart(todayDate, subject.semesterStartDate)) {
           return;
         }
 
-        if (!Array.isArray(subject.weeklySlots)) return;
-
-        subject.weeklySlots.forEach((slot) => {
+        getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
           if (!slot || normalizeWeekday(slot.day) !== todayDay) return;
           if (!slot.startTime || !slot.endTime) return;
 
@@ -510,7 +514,7 @@ function Attendance() {
       );
       const extraClasses = [];
 
-      extraSnapshot.forEach((extraDoc) => {
+      if (!todayIsHoliday) extraSnapshot.forEach((extraDoc) => {
         const extraClass = extraDoc.data();
         if (extraClass.date !== todayDate) return;
 
@@ -1856,31 +1860,10 @@ function Attendance() {
 
 
 
-      const selectedDay =
-
-
-
-        new Date(extraClassDate).toLocaleDateString(
-
-
-
-          "en-US",
-
-
-
-          {
-
-
-
-            weekday: "long",
-
-
-
-          }
-
-
-
-        );
+      const extraDateObj = dateKeyToLocalDate(extraClassDate);
+      const selectedDay = extraDateObj
+        ? extraDateObj.toLocaleDateString("en-US", { weekday: "long" })
+        : "";
 
 
 
@@ -1936,7 +1919,7 @@ function Attendance() {
 
 
 
-          if (slot.day === selectedDay) {
+          if (normalizeWeekday(slot.day) === selectedDay) {
 
 
 
@@ -3932,6 +3915,14 @@ function Attendance() {
 
 
 
+      <HolidayManager
+        user={user}
+        onChange={async () => {
+          await syncAutoAttendance(user.uid);
+          await fetchTodayClasses();
+        }}
+      />
+
       {/* TODAY'S CLASSES */}
 
 
@@ -4248,7 +4239,7 @@ function Attendance() {
 
 
 
-              🎉
+              {isTodayHoliday ? "🏖️" : "🎉"}
 
 
 
@@ -4264,7 +4255,9 @@ function Attendance() {
 
 
 
-              No Classes Scheduled for Today
+              {isTodayHoliday
+                ? "Holiday — No Classes Today"
+                : "No Classes Scheduled for Today"}
 
 
 
@@ -4280,15 +4273,9 @@ function Attendance() {
 
 
 
-              You have a free day! Check back
-
-
-
-              tomorrow or schedule an extra
-
-
-
-              class above.
+              {isTodayHoliday
+                ? "Regular and extra classes are not scheduled during this holiday."
+                : "You have a free day! Check back tomorrow or schedule an extra class above."}
 
 
 
@@ -4449,10 +4436,8 @@ function Attendance() {
 
 
               const isCancelled =
-
-
-
                 currentStatus === "cancelled";
+              const isLeave = currentStatus === "leave";
 
 
 
@@ -4782,6 +4767,13 @@ function Attendance() {
 
                       )}
 
+                      {isLeave && (
+                        <>
+                          <Coffee size={16} />
+                          <span>Status: Leave</span>
+                        </>
+                      )}
+
 
 
 
@@ -4997,13 +4989,7 @@ function Attendance() {
 
 
                     <button
-
-
-
                       type="button"
-
-
-
                       className={`action-btn btn-cancel ${isCancelled
 
 
@@ -5062,6 +5048,14 @@ function Attendance() {
 
                     </button>
 
+                    <button
+                      type="button"
+                      className={`action-btn btn-leave ${isLeave ? "selected" : ""}`}
+                      onClick={() => markAttendance(item.classKey, "leave")}
+                    >
+                      <Coffee size={16} />
+                      <span>Leave</span>
+                    </button>
 
                   </div>
 

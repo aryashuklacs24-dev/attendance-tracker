@@ -7,6 +7,7 @@ import Subjects from "./pages/Subjects";
 import Attendance from "./pages/Attendance";
 import AttendanceSummary from "./components/AttendanceSummary";
 import AttendanceHistory from "./components/AttendanceHistory";
+import Predictor from "./pages/Predictor";
 
 
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -76,6 +77,15 @@ function App() {
         element={
           <ProtectedRoute>
             <AttendanceHistory />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/predictor"
+        element={
+          <ProtectedRoute>
+            <Predictor />
           </ProtectedRoute>
         }
       />

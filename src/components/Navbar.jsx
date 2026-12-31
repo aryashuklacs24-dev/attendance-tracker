@@ -10,6 +10,7 @@ import {
   CalendarCheck2,
   BarChart3,
   History,
+  Sparkles,
   LogOut,
   Menu,
   X,
@@ -130,6 +131,17 @@ function Navbar() {
             >
               <BarChart3 size={18} />
               <span>Analytics</span>
+            </NavLink>
+
+            <NavLink
+              to="/predictor"
+              className={({ isActive }) =>
+                isActive ? "nav-link active-link" : "nav-link"
+              }
+              onClick={closeMenu}
+            >
+              <Sparkles size={18} />
+              <span>Predictor</span>
             </NavLink>
 
             <NavLink

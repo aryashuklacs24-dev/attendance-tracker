@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import { collection, getDocs, doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase/config";
 import { useAuth } from "../context/AuthContext";
+import { syncAutoAttendance } from "../firebase/attendanceSync";
 import {
+  getClassDuration,
   getUniqueWeeklySlots,
+  isHolidayDate,
   isDateOnWeekday,
   isDateOnOrAfterSemesterStart,
   normalizeWeekday,
@@ -20,6 +23,8 @@ import {
   X,
   BookOpen,
   CalendarDays,
+  Percent,
+  Coffee,
 } from "lucide-react";
 import "../styles/AttendanceHistory.css";
 import AttendanceCalendar from "../pages/AttendanceCalendar";
@@ -30,6 +35,8 @@ const AttendanceHistory = () => {
   const [activeTab, setActiveTab] = useState("history");
 
   const [history, setHistory] = useState([]);
+  const [subjectOptions, setSubjectOptions] = useState([]);
+  const [selectedSubjectId, setSelectedSubjectId] = useState("all");
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -43,6 +50,7 @@ const AttendanceHistory = () => {
   const fetchAttendanceHistory = async () => {
     try {
       setLoading(true);
+      await syncAutoAttendance(user.uid);
 
       // 1. GET ALL SUBJECTS
       const subjectsSnapshot = await getDocs(
@@ -50,11 +58,14 @@ const AttendanceHistory = () => {
       );
 
       const normalClassesMap = {};
+      const subjectsById = new Map();
       subjectsSnapshot.forEach((subjectDoc) => {
         const subject = subjectDoc.data();
+        subjectsById.set(subjectDoc.id, subject.name || "Unnamed subject");
         getUniqueWeeklySlots(subjectDoc.id, subject.weeklySlots).forEach((slot) => {
           const classKey = `${subjectDoc.id}_${slot.day}_${slot.startTime}_${slot.endTime}`;
           normalClassesMap[classKey] = {
+            subjectId: subjectDoc.id,
             subjectName: subject.name,
             startTime: slot.startTime,
             endTime: slot.endTime,
@@ -75,22 +86,48 @@ const AttendanceHistory = () => {
         if (extraClass.subjectId) {
           const classKey = `extra_${extraClass.subjectId}_${extraDoc.id}`;
           extraClassesMap[classKey] = {
-            subjectName: extraClass.subjectName,
+            subjectId: extraClass.subjectId,
+            subjectName:
+              extraClass.subjectName ||
+              subjectsById.get(extraClass.subjectId) ||
+              "Subject unavailable",
             startTime: extraClass.startTime,
             endTime: extraClass.endTime,
+            date: extraClass.date || "",
           };
         }
       });
 
+      extraClassesSnapshot.forEach((extraDoc) => {
+        const extraClass = extraDoc.data();
+        if (!extraClass.subjectId || subjectsById.has(extraClass.subjectId)) return;
+        subjectsById.set(
+          extraClass.subjectId,
+          extraClass.subjectName || "Subject unavailable"
+        );
+      });
+      setSubjectOptions(
+        [...subjectsById.entries()]
+          .map(([id, name]) => ({ id, name }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      );
+
       // 3. GET ATTENDANCE RECORDS
       const attendanceSnapshot = await getDocs(
         collection(db, "users", user.uid, "attendance")
+      );
+      const holidaySnapshot = await getDocs(
+        collection(db, "users", user.uid, "holidays")
+      );
+      const holidayRanges = holidaySnapshot.docs.map((holidayDoc) =>
+        holidayDoc.data()
       );
 
       const historyData = [];
 
       attendanceSnapshot.forEach((attendanceDoc) => {
         const date = attendanceDoc.id;
+        if (isHolidayDate(date, holidayRanges)) return;
         const attendanceData = attendanceDoc.data();
 
         Object.entries(attendanceData).forEach(([classKey, status]) => {
@@ -103,6 +140,13 @@ const AttendanceHistory = () => {
           }
 
           if (!classDetails) return;
+          if (
+            extraClassesMap[classKey] &&
+            classDetails.date &&
+            classDetails.date !== date
+          ) {
+            return;
+          }
           if (
             normalClassesMap[classKey] &&
             (!isDateOnWeekday(date, classDetails.day) ||
@@ -117,9 +161,15 @@ const AttendanceHistory = () => {
           historyData.push({
             date,
             classKey,
+            subjectId: classDetails.subjectId,
             subjectName: classDetails.subjectName,
             startTime: classDetails.startTime,
             endTime: classDetails.endTime,
+            duration: getClassDuration(
+              classDetails.startTime,
+              classDetails.endTime
+            ),
+            isExtraClass: Boolean(extraClassesMap[classKey]),
             status,
           });
         });
@@ -161,18 +211,41 @@ const AttendanceHistory = () => {
 
   // Filter history
   const filteredHistory = history.filter((item) => {
+    const matchesSubject =
+      selectedSubjectId === "all" || item.subjectId === selectedSubjectId;
     const matchesStatus = statusFilter === "all" || item.status === statusFilter;
     const matchesSearch =
       searchQuery.trim() === "" ||
       item.subjectName.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesStatus && matchesSearch;
+    return matchesSubject && matchesStatus && matchesSearch;
   });
 
-  // Calculate stats
-  const totalCount = history.length;
-  const presentCount = history.filter((item) => item.status === "present").length;
-  const absentCount = history.filter((item) => item.status === "absent").length;
-  const cancelledCount = history.filter((item) => item.status === "cancelled").length;
+  // Duration-weighted metrics (1 hr = 1 lecture unit) to match Dashboard & Analytics.
+  const subjectHistory =
+    selectedSubjectId === "all"
+      ? history
+      : history.filter((item) => item.subjectId === selectedSubjectId);
+  const sumDuration = (items) =>
+    items.reduce((sum, item) => sum + (item.duration || 1), 0);
+
+  const presentCount = sumDuration(
+    subjectHistory.filter((item) => item.status === "present")
+  );
+  const absentCount = sumDuration(
+    subjectHistory.filter((item) => item.status === "absent")
+  );
+  const cancelledCount = sumDuration(
+    subjectHistory.filter((item) => item.status === "cancelled")
+  );
+  const leaveCount = sumDuration(
+    subjectHistory.filter((item) => item.status === "leave")
+  );
+  const totalCount = presentCount + absentCount + cancelledCount + leaveCount;
+  const attendanceTotal = presentCount + absentCount;
+  const attendancePercentage =
+    attendanceTotal === 0
+      ? "0.00"
+      : ((presentCount / attendanceTotal) * 100).toFixed(2);
 
   const formatDate = (dateString) => {
     try {
@@ -228,7 +301,7 @@ const AttendanceHistory = () => {
                 <History size={18} />
               </div>
               <div className="metric-info">
-                <span>Total Records</span>
+                <span>Total Lectures</span>
                 <strong>{totalCount}</strong>
               </div>
             </div>
@@ -262,10 +335,45 @@ const AttendanceHistory = () => {
                 <strong>{cancelledCount}</strong>
               </div>
             </div>
+
+            <div className="history-metric attendance-rate">
+              <div className="metric-icon attendance-rate-icon">
+                <Percent size={18} />
+              </div>
+              <div className="metric-info">
+                <span>Attendance Rate</span>
+                <strong>{attendancePercentage}%</strong>
+              </div>
+            </div>
+
+            <div className="history-metric leave-metric">
+              <div className="metric-icon leave-icon">
+                <Coffee size={18} />
+              </div>
+              <div className="metric-info">
+                <span>Leave</span>
+                <strong>{leaveCount}</strong>
+              </div>
+            </div>
           </div>
 
-          {/* CONTROLS BAR: SEARCH & STATUS FILTER */}
+          {/* CONTROLS BAR: SUBJECT, SEARCH & STATUS FILTER */}
           <div className="history-controls-bar">
+            <label className="history-subject-filter">
+              <span>Subject</span>
+              <select
+                value={selectedSubjectId}
+                onChange={(event) => setSelectedSubjectId(event.target.value)}
+              >
+                <option value="all">All subjects</option>
+                {subjectOptions.map((subject) => (
+                  <option key={subject.id} value={subject.id}>
+                    {subject.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="search-input-wrapper">
               <Search size={16} className="search-icon" />
               <input
@@ -305,6 +413,13 @@ const AttendanceHistory = () => {
               >
                 Cancelled
               </button>
+              <button
+                type="button"
+                className={`filter-btn ${statusFilter === "leave" ? "active" : ""}`}
+                onClick={() => setStatusFilter("leave")}
+              >
+                Leave
+              </button>
             </div>
           </div>
 
@@ -324,17 +439,21 @@ const AttendanceHistory = () => {
             <div className="empty-history-card">
               <Search size={36} className="text-slate-400" />
               <h3>No Matching Logs</h3>
-              <p>No attendance entries match your search query or filter criteria.</p>
+              <p>No attendance entries match the selected subject, search, or status filter.</p>
             </div>
           ) : (
             <div className="history-list-grid">
-              {filteredHistory.map((item, idx) => {
+              {filteredHistory.map((item) => {
                 const isPresent = item.status === "present";
                 const isAbsent = item.status === "absent";
                 const isCancelled = item.status === "cancelled";
+                const isLeave = item.status === "leave";
 
                 return (
-                  <div className={`history-card ${item.status}`} key={idx}>
+                  <div
+                    className={`history-card ${item.status}`}
+                    key={`${item.date}_${item.classKey}`}
+                  >
                     <div className="card-top-row">
                       <div className="subject-name-col">
                         <BookOpen size={16} className="subject-icon" />
@@ -344,6 +463,7 @@ const AttendanceHistory = () => {
                         {isPresent && <Check size={13} />}
                         {isAbsent && <XCircle size={13} />}
                         {isCancelled && <Ban size={13} />}
+                        {isLeave && <Coffee size={13} />}
                         <span>{item.status.toUpperCase()}</span>
                       </div>
                     </div>
@@ -355,8 +475,22 @@ const AttendanceHistory = () => {
                       </div>
                       <div className="detail-item">
                         <Clock size={14} />
-                        <span>{item.startTime} – {item.endTime}</span>
+                        <span>
+                          {item.startTime && item.endTime
+                            ? `${item.startTime} – ${item.endTime}`
+                            : item.isExtraClass
+                              ? "Extra class"
+                              : "Time unavailable"}
+                        </span>
                       </div>
+                      {item.duration > 1 && (
+                        <span className="history-class-type">
+                          {item.duration} lectures
+                        </span>
+                      )}
+                      {item.isExtraClass && (
+                        <span className="history-class-type">Extra class</span>
+                      )}
                     </div>
 
                     <div className="history-card-actions">
@@ -388,6 +522,16 @@ const AttendanceHistory = () => {
                       >
                         <Ban size={13} />
                         <span>Cancel</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`history-action-btn btn-leave ${isLeave ? "active" : ""}`}
+                        onClick={() => handleUpdateStatus(item.date, item.classKey, "leave")}
+                        title="Mark Leave"
+                      >
+                        <Coffee size={13} />
+                        <span>Leave</span>
                       </button>
                     </div>
                   </div>
